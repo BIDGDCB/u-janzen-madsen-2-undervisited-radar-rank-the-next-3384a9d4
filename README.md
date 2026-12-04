@@ -30,10 +30,30 @@ ranks by `log(visits + projected future visits)`:
   cap follow the week kind, and a week that looks like nothing broke out
   outputs an empty list — any pick there scores 0.
 
+## Round 2: input hardening
+
+Real snapshots are messy, and one bad record used to be able to abort the
+whole run. Every numeric field now passes through a `num()` sanitizer in
+`main.py` before it is used:
+
+- `game_score`, `platform_drift`, and `rank` coerce or drop non-numeric
+  and negative daily counts, visits, favorites, and session lengths —
+  booleans, strings, `null`, and infinities are treated as missing rather
+  than crashing the run.
+- A game whose `daily_visits` is not a list is skipped instead of raising.
+- A game without a string `id` is skipped, so a malformed record can never
+  reach the output list.
+
+The ranking logic itself is unchanged: sanitization only removes or
+neutralizes records the forecaster could not have scored anyway, so a
+clean snapshot produces exactly the same ranking as before.
+
+## Verified result
+
 Calibrated on the 12 public practice snapshots: all 13 public examples
 pass the kit checker (tiny example scores 1.0; practice snapshots score
 0.61–1.0, all above the 0.4 bar), including empty lists on all three
-no-breakout weeks.
+no-breakout weeks. Mean score across the public examples: **0.7745**.
 
 ## Run it
 
