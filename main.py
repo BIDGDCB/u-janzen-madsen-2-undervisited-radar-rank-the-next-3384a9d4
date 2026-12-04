@@ -22,6 +22,9 @@ Approach (fitted on the 12 public practice snapshots):
     and list cap follow the week kind, and a no-breakout-looking week
     outputs an empty list (any pick there scores 0).
 Deterministic, standard library only, well under 2 seconds per snapshot.
+Inputs are sanitized (non-numeric or negative daily counts, visits,
+favorites and session lengths are ignored or coerced) so one malformed
+game record cannot abort the whole snapshot.
 """
 
 import json
@@ -51,6 +54,13 @@ ELIGIBLE = 25000
 HORIZON = 30
 
 
+def num(x, default=0.0):
+    """A finite number as a float, or default for anything else."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return default
+    return float(x) if math.isfinite(x) else default
+
+
 def loglin_slope(xs, ys):
     """Least-squares slope of ys against xs; 0 when undetermined."""
     n = len(xs)
@@ -68,7 +78,8 @@ def platform_drift(games):
     """Median log-slope of log(daily+1) across every game: the week kind."""
     slopes = []
     for g in games:
-        d = g.get("daily_visits") or []
+        raw = g.get("daily_visits")
+        d = [num(v) for v in raw if num(v, -1) >= 0] if isinstance(raw, list) else []
         if not d:
             continue
         n = len(d)
@@ -79,8 +90,9 @@ def platform_drift(games):
 
 def game_score(g):
     """Log projected 30-day total for one eligible game, or None to skip."""
-    d = g.get("daily_visits") or []
-    visits = g.get("visits") or 0
+    raw = g.get("daily_visits")
+    d = [num(v) for v in raw if num(v, -1) >= 0] if isinstance(raw, list) else []
+    visits = num(g.get("visits"))
     if visits >= ELIGIBLE or not d:
         return None
     nz = [v for v in d if v > 0]
@@ -115,8 +127,8 @@ def game_score(g):
     if level <= 0:
         return None
 
-    fav = (g.get("favorites") or 0) / visits if visits else 0.0
-    sess = g.get("avg_session_min") or 0.0
+    fav = num(g.get("favorites")) / visits if visits else 0.0
+    sess = num(g.get("avg_session_min"))
     quality = Q0 + QF * min(fav / 0.10, 1.0) + QS * min(sess / 25.0, 1.0)
     if nzc >= 7:
         growth = min(slope14, slope7) * quality
@@ -152,9 +164,12 @@ def rank(snapshot):
         cap, thr = CAP_VIRAL, THR_VIRAL
     scored = []
     for g in games:
+        gid = g.get("id")
+        if not isinstance(gid, str):
+            continue
         s = game_score(g)
         if s is not None and s >= thr:
-            scored.append((s, g["id"]))
+            scored.append((s, gid))
     # Highest score first; id breaks ties deterministically.
     scored.sort(key=lambda t: (-t[0], t[1]))
     return [gid for _, gid in scored[:cap]]
